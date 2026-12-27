@@ -1148,7 +1148,8 @@ window forwards it (`src/ui/interface_zoom/tests.rs`).
 `src/text_system/pictures.rs` (new): an application global `TextPictures`
 gives, for a line of text, stretches to paint as pictures. `paint_line` and
 `paint_unordered_line` in `src/text_system/line.rs` skip those stretches'
-glyphs and paint the picture centred on the space the glyphs take, so layout,
+glyphs and paint the picture centred on the space the glyphs take (nothing in
+a fully transparent text colour, as a covered spoiler has), so layout,
 measuring, truncation, selection and the text are unchanged.
 `Window::without_text_pictures` (`src/window.rs`) turns it off for a subtree,
 and (with `test-support`) `Window::painted_images_at` lets tests see where a frame

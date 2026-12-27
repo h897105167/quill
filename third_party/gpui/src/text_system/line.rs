@@ -613,6 +613,9 @@ fn paint_line(
         let mut anchor_position = px(0.);
         let mut max_glyph_size = size(px(0.), px(0.));
         let mut first_glyph_x = origin.x;
+        if let Some(pictures) = pictures.as_mut() {
+            pictures.measure(layout);
+        }
         for (run_ix, run) in layout.runs.iter().enumerate() {
             max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
 
@@ -777,7 +780,14 @@ fn paint_line(
                 if max_glyph_bounds.intersects(&content_mask.bounds) {
                     let vertical_offset = point(px(0.0), glyph.position.y);
                     if let Some(pictures) = pictures.as_mut()
-                        && pictures.take(glyph, layout, glyph_origin, line_height, window)?
+                        && pictures.take(
+                            glyph,
+                            color,
+                            layout.font_size,
+                            glyph_origin,
+                            line_height,
+                            window,
+                        )?
                     {
                         continue;
                     }
@@ -1059,6 +1069,9 @@ fn paint_unordered_line(
     let plan = super::DecorationPlan::new(layout, decoration_runs);
     let text_system = window.text_system().clone();
     let content_mask = window.content_mask();
+    if let Some(pictures) = pictures.as_mut() {
+        pictures.measure(layout);
+    }
     for planned in &plan.glyphs {
         let Some(run) = layout.runs.get(planned.run) else {
             continue;
@@ -1080,7 +1093,14 @@ fn paint_unordered_line(
         }
         let vertical_offset = point(px(0.0), glyph.position.y);
         if let Some(pictures) = pictures.as_mut()
-            && pictures.take(glyph, layout, glyph_origin, line_height, window)?
+            && pictures.take(
+                glyph,
+                color,
+                layout.font_size,
+                glyph_origin,
+                line_height,
+                window,
+            )?
         {
             continue;
         }

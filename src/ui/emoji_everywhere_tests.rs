@@ -10,11 +10,14 @@ use gpui_kit::component::Root;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext, px, size,
+    AppContext, Entity, EntityInputHandler, Focusable, ImageId, TestAppContext, VisualTestContext,
+    Window, px, size,
 };
 use quill::emoji_sets_style::catalog::EmojiSetId;
 use quill::emoji_sets_style::pack::SpritePack;
 use quill::folder_icons::{FolderTabsMode, FolderTabsView};
+use quill::ids::FileId;
+use quill::telegram::envelope::{StickerFormat, StickerItem};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -75,6 +78,17 @@ fn use_set(vcx: &mut VisualTestContext, on: bool) {
         window.refresh();
     });
     frames(vcx);
+}
+
+/// The images the drawn frame painted inside `region`.
+fn images_in(window: &Window, region: &'static str) -> Vec<ImageId> {
+    let bounds = window.find(region).bounds();
+    window
+        .painted_images_at()
+        .into_iter()
+        .filter(|(_, at)| bounds.contains(&at.center()))
+        .map(|(image, _)| image)
+        .collect()
 }
 
 /// How often the set's picture of `emoji` is painted inside `region`.
@@ -246,17 +260,18 @@ fn a_sheet_that_lands_later_redraws(cx: &mut TestAppContext) {
         let (dir, pack) = fixture();
         emoji_sprites::install(Some((EmojiSetId::Noto, dir, pack)), cx);
         window.refresh();
-        // The first frame asks for the sheet and draws the system glyph.
+        // The first frame asks for the sheet and draws the system glyph: the
+        // field holds no picture at all.
         window.render_frame(cx);
-        assert!(window.painted_images_at().len() < 1000);
+        assert_eq!(images_in(window, "composer-input-row"), []);
     });
     // Nothing else redraws: the landed sheet does.
     vcx.run_until_parked();
     let id = emoji_sprites::sprite(GRIN).expect("decoded").id;
-    assert!(vcx.update(|window, cx| {
+    vcx.update(|window, cx| {
         window.render_frame(cx);
-        window.painted_images_at().iter().any(|(i, _)| *i == id)
-    }));
+        assert_eq!(images_in(window, "composer-input-row"), [id]);
+    });
 }
 
 #[gpui_kit::test]
@@ -309,5 +324,116 @@ fn folder_names_draw_the_set(cx: &mut TestAppContext) {
             });
         });
         assert_eq!(pictures(vcx, region, GRIN), 1, "{region}");
+    }
+}
+
+/// A message whose only text is a spoiler with an emoji in it, above a newer
+/// one so the chat list does not preview it.
+fn spoiler(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) {
+    for (id, text, entities) in [
+        (
+            9001,
+            "secret 😀",
+            r#"{"@type":"textEntity","offset":0,"length":9,"type":{"@type":"textEntityTypeSpoiler"}}"#,
+        ),
+        (9002, "after", ""),
+    ] {
+        update(
+            app,
+            vcx,
+            &format!(
+                r#"{{"@type":"updateNewMessage","message":{{"id":{id},"chat_id":11,"is_outgoing":false,"date":1790650000,"content":{{"@type":"messageText","text":{{"@type":"formattedText","text":"{text}","entities":[{entities}]}}}}}}}}"#
+            ),
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_covered_spoiler_paints_no_picture(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats");
+    let vcx = &mut vcx;
+    rename_chat(&app, vcx, "Zed");
+    use_set(vcx, true);
+    spoiler(&app, vcx);
+    assert_eq!(pictures(vcx, "conversation-slot", GRIN), 0);
+    app.update(vcx, |app, cx| {
+        app.message_ui.revealed.reveal_spoiler((11, 9001, 0, false));
+        cx.notify();
+    });
+    assert_eq!(pictures(vcx, "conversation-slot", GRIN), 1);
+}
+
+#[gpui_kit::test]
+fn a_custom_emoji_in_the_field_keeps_its_own_picture(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats-composer");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    type_into(&app, vcx, "");
+    vcx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.insert_composer_custom_emoji(GRIN, 4242, window, cx)
+        });
+    });
+    let grin = |vcx: &mut VisualTestContext| pictures(vcx, "composer-input-row", GRIN);
+    // Not loaded yet: the fallback emoji, once, from the set.
+    assert_eq!(grin(vcx), 1);
+    let id = emoji_sprites::sprite(GRIN).expect("decoded").id;
+    vcx.update(|window, _| assert_eq!(images_in(window, "composer-input-row"), [id]));
+
+    // Loaded: its own picture alone, nothing of the set under or over it.
+    let path = crate::ui::demo::demo_thumb_png_path();
+    update(
+        &app,
+        vcx,
+        &format!(
+            r#"{{"@type":"updateFile","file":{}}}"#,
+            crate::ui::demo::demo_file_json(7_301, &path, true)
+        ),
+    );
+    app.update(vcx, |app, cx| {
+        let session = app.demo_session.as_mut().expect("a session");
+        session.stickers.emoji.custom_emoji_stickers.update(|list| {
+            list.push(StickerItem {
+                custom_emoji_id: Some(4242),
+                id: 4242,
+                set_id: 1,
+                emoji: GRIN.into(),
+                width: 100,
+                height: 100,
+                format: StickerFormat::Webp,
+                file_id: FileId(7_301),
+                thumb_file_id: None,
+                thumb_width: 0,
+                thumb_height: 0,
+                premium: None,
+            });
+        });
+        cx.notify();
+    });
+    assert_eq!(grin(vcx), 0);
+    vcx.update(|window, _| assert_eq!(images_in(window, "composer-input-row").len(), 1));
+}
+
+#[gpui_kit::test]
+fn a_line_of_many_emoji_places_each(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats-composer");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    type_into(&app, vcx, &"😀 ".repeat(12));
+    assert_eq!(pictures(vcx, "composer-input-row", GRIN), 12);
+    let id = emoji_sprites::sprite(GRIN).expect("decoded").id;
+    let lefts: Vec<_> = vcx.update(|window, _| {
+        window
+            .painted_images_at()
+            .into_iter()
+            .filter(|(image, _)| *image == id)
+            .map(|(_, at)| at.origin.x)
+            .collect()
+    });
+    // Evenly spaced, left to right.
+    let step = lefts[1] - lefts[0];
+    assert!(step > px(0.), "{lefts:?}");
+    for pair in lefts.windows(2) {
+        assert!((pair[1] - pair[0] - step).abs() < px(0.5), "{lefts:?}");
     }
 }
