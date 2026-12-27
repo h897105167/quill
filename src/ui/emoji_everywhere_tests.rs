@@ -123,7 +123,6 @@ fn update(app: &Entity<QuillApp>, vcx: &mut VisualTestContext, json: &str) {
     frames(vcx);
 }
 
-#[allow(dead_code)]
 fn rename_chat(app: &Entity<QuillApp>, vcx: &mut VisualTestContext, title: &str) {
     update(
         app,
@@ -203,6 +202,38 @@ fn the_message_field_draws_the_set_and_keeps_the_text(cx: &mut TestAppContext) {
     assert_eq!(field.read_with(vcx, |f, _| f.value()), draft);
     use_set(vcx, true);
     assert_eq!(pictures(vcx, "composer-input-row", GRIN), 1);
+}
+
+#[gpui_kit::test]
+fn the_header_draws_the_set(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    rename_chat(&app, vcx, "Zed 😀");
+    assert_eq!(pictures(vcx, "conversation-header", GRIN), 1);
+}
+
+#[gpui_kit::test]
+fn a_right_to_left_name_draws_the_set(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    rename_chat(&app, vcx, "שלום 😀");
+    assert_eq!(pictures(vcx, "conversation-header", GRIN), 1);
+    assert!(pictures(vcx, "chat-list-rows", GRIN) >= 1);
+}
+
+#[gpui_kit::test]
+fn an_elided_or_missing_emoji_paints_nothing(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    rename_chat(&app, vcx, &format!("{} 😀", "long name ".repeat(40)));
+    assert_eq!(pictures(vcx, "conversation-header", GRIN), 0);
+    // An emoji the pack lacks keeps the system glyph; its neighbour does not.
+    rename_chat(&app, vcx, "🙂 and 😀");
+    assert_eq!(pictures(vcx, "conversation-header", GRIN), 1);
+    assert!(emoji_sprites::sprite("🙂").is_none());
 }
 
 #[gpui_kit::test]
