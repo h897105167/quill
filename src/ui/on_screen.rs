@@ -451,6 +451,28 @@ impl QuillApp {
         // the deferred replacement runs (`screen_leaves_later`).
         let note = self.connection.note().text().to_string();
         self.screen = OnScreen::new(epoch, &self.chat_prefs, note, window, cx);
+        // The keyboard was on something the screen that left owned (the
+        // composer, a row, a search field): it went with that screen, and
+        // GPUI blurs the window when the focused handle is released. A
+        // window with nothing focused runs a key along its root alone
+        // (`keyboard_home.rs`), where no Quill action is bound, so every
+        // window shortcut — Alt+1/2, the settings chord, lock — did nothing
+        // until a click found something focusable. The rest of the switch
+        // may focus something of its own and the new screen has not drawn
+        // yet, so the window is asked on its next frame, when the answer is
+        // final: unless what holds the keyboard reaches the actions, it goes
+        // to the home the root draws. A box that opened over the screen keeps
+        // its keyboard the same way (it reaches the actions through its
+        // layer).
+        let home = self.frame.keyboard.handle();
+        window.on_next_frame(move |window, cx| {
+            let reaches = window
+                .focused(cx)
+                .is_some_and(|focused| super::keyboard_home::reaches_actions(&focused, window, cx));
+            if !reaches {
+                window.focus(&home, cx);
+            }
+        });
         // The new screen's 2FA box is closed: the session's recovery flow
         // (code wait, notice) must not outlive the box that showed it.
         self.twofa_forget_flow();

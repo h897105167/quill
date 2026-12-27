@@ -38,6 +38,13 @@ impl KeyboardHome {
         div().track_focus(&self.handle)
     }
 
+    /// The home's handle: where the keyboard can be handed when the element
+    /// that had it went with the screen it belonged to, and no place on the
+    /// new screen is drawn yet to be picked instead (`replace_screen`).
+    pub(in crate::ui) fn handle(&self) -> FocusHandle {
+        self.handle.clone()
+    }
+
     /// Hook `window`'s focus-lost report, once per native window.
     /// `places` lists where the keyboard should go for what the owner
     /// shows, best first; one not drawn this frame is passed over.

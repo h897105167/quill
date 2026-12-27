@@ -181,3 +181,47 @@ fn settings_over_the_composer_takes_the_keyboard(cx: &mut TestAppContext) {
     });
     assert!(composer_focused);
 }
+
+/// An account switch replaces the whole screen on it (`OnScreen`), the
+/// element that held the keyboard with it — the composer of an open chat,
+/// then the chat rows — and GPUI blurs the window when that handle is
+/// released. A window with nothing focused runs a key along its root alone,
+/// where none of Quill's actions is bound (`keyboard_home.rs`): every
+/// window shortcut, Alt+1/2 among them, did nothing until a click found
+/// something focusable. Two replacements, one from each holder.
+#[gpui_kit::test]
+fn a_replaced_screen_hands_the_window_its_keyboard_back(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-shortcuts-switch");
+    let (app, mut vcx) = new_app(cx, LayoutStyle::Classic);
+    let vcx = &mut vcx;
+    let actions = app_wide_actions(vcx);
+    let chat = first_chat(&app, vcx);
+    // A chat is open and its composer has the keyboard.
+    app.update_in(vcx, |app, window, cx| {
+        app.select_chat_with(chat, false, window, cx);
+        app.composer.update(cx, |input, cx| input.focus(window, cx));
+    });
+    frames(vcx);
+    assert!(
+        reachable(vcx, &actions).contains(&"quill_ui::OpenSettings"),
+        "the composer's path reaches the window's actions"
+    );
+    app.update_in(vcx, |app, window, cx| app.replace_screen(window, cx));
+    frames(vcx);
+    assert!(
+        reachable(vcx, &actions).contains(&"quill_ui::OpenSettings"),
+        "the switch out of a chat leaves the shortcuts reachable"
+    );
+
+    // The chat list has it now, as after a switch: its rows are gone with
+    // the next screen too.
+    app.update_in(vcx, |app, window, cx| app.focus_chat_list(window, cx));
+    frames(vcx);
+    app.update_in(vcx, |app, window, cx| app.replace_screen(window, cx));
+    frames(vcx);
+    let after = reachable(vcx, &actions);
+    assert!(
+        after.contains(&"quill_ui::OpenSettings"),
+        "and so does the switch from the rows: Alt+1/2 still reach their actions: {after:?}"
+    );
+}
