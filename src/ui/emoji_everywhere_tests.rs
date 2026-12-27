@@ -1,0 +1,228 @@
+//! The chosen emoji set outside message text (#1758): the field, the header,
+//! the pinned bar, folder names and right-to-left names. Every test reads
+//! where the drawn frame painted the set's picture.
+use crate::ui::app::QuillApp;
+use crate::ui::bind_keys;
+use crate::ui::emoji_sprites;
+use crate::ui::screenshot_demo::ScreenshotDemo;
+use crate::ui::shell::QuillShell;
+use gpui_kit::component::Root;
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, Entity, EntityInputHandler, Focusable, TestAppContext, VisualTestContext, px, size,
+};
+use quill::emoji_sets_style::catalog::EmojiSetId;
+use quill::emoji_sets_style::pack::SpritePack;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const GRIN: &str = "😀";
+
+/// A one-sheet pack with 😀 and 👍🏽.
+fn fixture() -> (PathBuf, Arc<SpritePack>) {
+    let dir = quill::scratch::process_dir("quill-emoji-everywhere")
+        .join(format!("{:?}", std::thread::current().id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = r#"{"version":1,"cell":16,"columns":2,"rows":1,"sheets":1,"index":{"😀":[0,0],"👍🏽":[0,1]}}"#;
+    let mut sheet = image::RgbaImage::new(32, 16);
+    for (x, _, pixel) in sheet.enumerate_pixels_mut() {
+        *pixel = image::Rgba([255, if x < 16 { 0 } else { 255 }, 0, 255]);
+    }
+    let mut bytes = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+        .encode(&sheet, 32, 16, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    std::fs::write(dir.join("emoji_0.webp"), bytes).unwrap();
+    (dir, Arc::new(SpritePack::parse(config.as_bytes()).unwrap()))
+}
+
+fn open(cx: &mut TestAppContext, demo: &str) -> (Entity<QuillApp>, VisualTestContext) {
+    quill::settings::use_isolated_app_root(quill::scratch::process_dir("quill-emoji-everywhere"));
+    cx.update(gpui_kit::init);
+    cx.update(bind_keys);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot_in = slot.clone();
+    let demo = ScreenshotDemo::named(demo);
+    let handle = cx.open_window(size(px(1100.), px(760.)), move |window, cx| {
+        let view = cx.new(|cx| QuillApp::new_with_demo(window, cx, None, Some(demo)));
+        *slot_in.borrow_mut() = Some(view.clone());
+        let shell = cx.new(|_| QuillShell::new(view));
+        Root::new(shell, window, cx)
+    });
+    let app: Entity<QuillApp> = slot.borrow().clone().expect("app");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    frames(&mut vcx);
+    (app, vcx)
+}
+
+fn frames(vcx: &mut VisualTestContext) {
+    vcx.run_until_parked();
+    for _ in 0..3 {
+        vcx.update(|window, cx| window.render_frame(cx));
+        vcx.run_until_parked();
+    }
+}
+
+fn use_set(vcx: &mut VisualTestContext, on: bool) {
+    vcx.update(|window, cx| {
+        let set = on.then(|| {
+            let (dir, pack) = fixture();
+            (EmojiSetId::Noto, dir, pack)
+        });
+        emoji_sprites::install(set, cx);
+        window.refresh();
+    });
+    frames(vcx);
+}
+
+/// How often the set's picture of `emoji` is painted inside `region`.
+fn pictures(vcx: &mut VisualTestContext, region: &'static str, emoji: &str) -> usize {
+    frames(vcx);
+    let Some(id) = emoji_sprites::sprite(emoji).map(|image| image.id) else {
+        return 0;
+    };
+    // The ask above may have started the decode.
+    frames(vcx);
+    let debug = vcx.debug_bounds(region);
+    vcx.update(|window, _| {
+        let bounds = debug.unwrap_or_else(|| window.find(region).bounds());
+        window
+            .painted_images_at()
+            .into_iter()
+            .filter(|(image, at)| *image == id && bounds.contains(&at.center()))
+            .count()
+    })
+}
+
+fn composer(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) -> Entity<TextareaState> {
+    app.read_with(vcx, |app, _| app.composer.clone())
+}
+
+fn type_into(app: &Entity<QuillApp>, vcx: &mut VisualTestContext, text: &str) {
+    let field = composer(app, vcx);
+    let text = text.to_string();
+    vcx.update(|window, cx| {
+        let focus = field.focus_handle(cx);
+        window.focus(&focus, cx);
+        field.update(cx, |field, cx| field.set_value(text, window, cx));
+    });
+    frames(vcx);
+}
+
+/// One update from the server, applied as the app does.
+fn update(app: &Entity<QuillApp>, vcx: &mut VisualTestContext, json: &str) {
+    app.update(vcx, |app, cx| {
+        let sink: Arc<dyn quill::diagnostics::DiagnosticSink> = app.demo_ui.sink.clone();
+        let session = app.demo_session.as_mut().expect("a session");
+        let seq = std::sync::atomic::AtomicU64::new(session.last_seq);
+        let owned = quill::telegram::client::copy_and_parse(json, &seq, &sink).expect("read");
+        session.apply(owned);
+        cx.notify();
+    });
+    frames(vcx);
+}
+
+#[allow(dead_code)]
+fn rename_chat(app: &Entity<QuillApp>, vcx: &mut VisualTestContext, title: &str) {
+    update(
+        app,
+        vcx,
+        &format!(r#"{{"@type":"updateChatTitle","chat_id":11,"title":"{title}"}}"#),
+    );
+    app.update(vcx, |app, cx| {
+        if let Some(session) = app.demo_session.as_mut() {
+            session.open_chat(quill::ids::ChatId(11));
+        }
+        cx.notify();
+    });
+    frames(vcx);
+}
+
+#[gpui_kit::test]
+fn the_message_field_draws_the_set_and_keeps_the_text(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats-composer");
+    let vcx = &mut vcx;
+    let draft = "a 😀 b 👍🏽";
+    type_into(&app, vcx, draft);
+    use_set(vcx, true);
+    assert_eq!(pictures(vcx, "composer-input-row", GRIN), 1);
+    assert_eq!(pictures(vcx, "composer-input-row", "👍🏽"), 1);
+
+    // The arrows step over an emoji, skin tone and all.
+    let field = composer(&app, vcx);
+    let end = draft.len();
+    let caret = |vcx: &mut VisualTestContext| field.read_with(vcx, |f, _| f.selected_range());
+    vcx.simulate_keystrokes("ctrl-end cmd-down");
+    assert_eq!(caret(vcx), end..end);
+    vcx.simulate_keystrokes("left");
+    let before = end - "👍🏽".len();
+    assert_eq!(caret(vcx), before..before);
+    vcx.simulate_keystrokes("shift-right");
+    assert_eq!(caret(vcx), before..end);
+
+    // Copy, delete, paste and undo see the characters.
+    let cmd = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    vcx.simulate_keystrokes(&format!("{cmd}-c"));
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|item| item.text()),
+        Some("👍🏽".to_string())
+    );
+    vcx.simulate_keystrokes("backspace");
+    assert_eq!(field.read_with(vcx, |f, _| f.value()), "a 😀 b ");
+    vcx.dispatch_action(gpui_kit::component::input::Paste);
+    frames(vcx);
+    frames(vcx);
+    assert_eq!(field.read_with(vcx, |f, _| f.value()), draft);
+    vcx.simulate_keystrokes(&format!("{cmd}-z"));
+    assert_eq!(field.read_with(vcx, |f, _| f.value()), "a 😀 b ");
+    vcx.dispatch_action(gpui_kit::component::input::Redo);
+    frames(vcx);
+
+    // An input method composing next to an emoji.
+    vcx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "に😀", None, window, cx);
+        });
+    });
+    assert_eq!(pictures(vcx, "composer-input-row", GRIN), 2);
+    vcx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(None, "", window, cx)
+        });
+    });
+
+    // What is sent is the text, and switching the set leaves the draft.
+    assert_eq!(app.read_with(vcx, |app, cx| app.composer_markup(cx)), draft);
+    use_set(vcx, false);
+    assert!(emoji_sprites::sprite(GRIN).is_none());
+    assert_eq!(field.read_with(vcx, |f, _| f.value()), draft);
+    use_set(vcx, true);
+    assert_eq!(pictures(vcx, "composer-input-row", GRIN), 1);
+}
+
+#[gpui_kit::test]
+fn a_sheet_that_lands_later_redraws(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats-composer");
+    let vcx = &mut vcx;
+    type_into(&app, vcx, GRIN);
+    vcx.update(|window, cx| {
+        let (dir, pack) = fixture();
+        emoji_sprites::install(Some((EmojiSetId::Noto, dir, pack)), cx);
+        window.refresh();
+        // The first frame asks for the sheet and draws the system glyph.
+        window.render_frame(cx);
+        assert!(window.painted_images_at().len() < 1000);
+    });
+    // Nothing else redraws: the landed sheet does.
+    vcx.run_until_parked();
+    let id = emoji_sprites::sprite(GRIN).expect("decoded").id;
+    assert!(vcx.update(|window, cx| {
+        window.render_frame(cx);
+        window.painted_images_at().iter().any(|(i, _)| *i == id)
+    }));
+}
