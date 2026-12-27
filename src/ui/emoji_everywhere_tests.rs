@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use quill::emoji_sets_style::catalog::EmojiSetId;
 use quill::emoji_sets_style::pack::SpritePack;
+use quill::folder_icons::{FolderTabsMode, FolderTabsView};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -279,4 +280,34 @@ fn the_pinned_bar_draws_the_set(cx: &mut TestAppContext) {
         ),
     );
     assert_eq!(pictures(vcx, "pinned-message-bar", GRIN), 1);
+}
+
+#[gpui_kit::test]
+fn folder_names_draw_the_set(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-emoji-folder-prefs");
+    let (app, mut vcx) = open(cx, "ready-folder-tabs");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    app.update(vcx, |app, cx| {
+        let session = app.demo_session.as_mut().expect("a session");
+        for folder in session.chat_list.chat_folders.iter_mut().take(1) {
+            folder.name = "Fun 😀".into();
+        }
+        cx.notify();
+    });
+    for (view, region) in [
+        (FolderTabsView::Top, "folder-tabs-row"),
+        (FolderTabsView::Left, "folder-rail"),
+    ] {
+        app.update(vcx, |app, cx| {
+            app.set_appearance(cx, |appearance| {
+                appearance.folder_tabs_view = view;
+                appearance.folder_tabs_mode = FolderTabsMode::ALL
+                    .into_iter()
+                    .find(|mode| mode.resolved(view) == (true, true))
+                    .expect("pictures with names");
+            });
+        });
+        assert_eq!(pictures(vcx, region, GRIN), 1, "{region}");
+    }
 }
