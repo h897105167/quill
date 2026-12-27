@@ -257,3 +257,26 @@ fn a_sheet_that_lands_later_redraws(cx: &mut TestAppContext) {
         window.painted_images_at().iter().any(|(i, _)| *i == id)
     }));
 }
+
+#[gpui_kit::test]
+fn the_pinned_bar_draws_the_set(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-pin");
+    let vcx = &mut vcx;
+    use_set(vcx, true);
+    let pinned = app.read_with(vcx, |app, _| {
+        let session = app.demo_session.as_ref().expect("a session");
+        let message = session
+            .open_chat_pinned_message()
+            .expect("a pinned message");
+        (message.chat_id.0, message.id.0)
+    });
+    let (chat, message) = pinned;
+    update(
+        &app,
+        vcx,
+        &format!(
+            r#"{{"@type":"updateMessageContent","chat_id":{chat},"message_id":{message},"new_content":{{"@type":"messageText","text":{{"@type":"formattedText","text":"pinned 😀","entities":[]}}}}}}"#
+        ),
+    );
+    assert_eq!(pictures(vcx, "pinned-message-bar", GRIN), 1);
+}
