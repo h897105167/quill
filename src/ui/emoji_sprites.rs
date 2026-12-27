@@ -301,6 +301,12 @@ pub(super) fn pieces(text: &str) -> Option<Vec<SpritePiece>> {
 
 /// The stretches of a painted line the active set draws as pictures.
 fn text_pictures(text: &str) -> TextPictureList {
+    // Every drawn emoji holds a character from U+2000 up (©️ and keycaps have
+    // their selector or U+20E3), so Latin, Cyrillic, Hebrew and Arabic lines
+    // are not cut into graphemes on each paint.
+    if !text.chars().any(|c| c >= '\u{2000}') {
+        return Vec::new();
+    }
     pieces(text)
         .into_iter()
         .flatten()
